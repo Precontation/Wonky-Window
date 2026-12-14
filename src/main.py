@@ -564,9 +564,13 @@ class Window(AcrylicWindow):
         if (
             self.velX == 0
             and self.velY == 0
-            and self.mouseDown == False
-            and self.state == "loop"
-            and (is_grounded or GRAVITY == 0)
+            and not self.mouseDown
+            and (
+                self.state == "loop"
+                and (is_grounded or GRAVITY == 0)  # if stopped in loop
+                or self.state
+                == "settings"  # or just in settings (no physics so if mouse is down its stopped)
+            )
         ):
             self.physics_timer.stop()  # If truly and utterly idle, stop the physics
 
