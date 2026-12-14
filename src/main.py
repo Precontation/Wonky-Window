@@ -19,7 +19,7 @@ if sys.platform == "linux":
 
 BOUNCE_FACTOR: float = 0.8
 GRAVITY: float = 10
-FRICTION: float = 0.3
+FRICTION: float = 0.5
 THROW_POWER: float = 0.5
 POP_FACTOR: float = 2
 
@@ -66,6 +66,10 @@ class Window(AcrylicWindow):
         self.screen_height: int = self.screen().availableSize().height()
 
         self.mouseOverSlider = False
+
+        self.physics_timer = QTimer()
+        self.physics_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self.physics_timer.timeout.connect(self.update_physics)
 
         # spawning position
         cursorPos = QCursor.pos()
@@ -164,6 +168,9 @@ class Window(AcrylicWindow):
         self.mouseSamples.clear()
         self.record_mouse_sample()
 
+        if not self.physics_timer.isActive():
+            self.last_physics_time = time.perf_counter()
+            self.physics_timer.start()
         self.mouseDown = True
 
     def onMouseUp(self, event):
@@ -245,7 +252,7 @@ class Window(AcrylicWindow):
             self.parent().mouseOverSlider = True  # type: ignore
             event.accept()
 
-        def leaveEvent(self, event: QEnterEvent) -> None:
+        def leaveEvent(self, event: QEvent) -> None:
             self.parent().mouseOverSlider = False  # type: ignore
             event.accept()
 
@@ -397,6 +404,11 @@ class Window(AcrylicWindow):
         self.onMouseUp(False)
         self.velX = 0
         self.velY = 0
+
+        if not self.physics_timer.isActive():
+            self.last_physics_time = time.perf_counter()
+            self.physics_timer.start()
+
         if self.state == "loop":
             self.state = "opening settings"
             center_x = (self.posX + self.width() // 2) - 100
@@ -436,7 +448,7 @@ class Window(AcrylicWindow):
             self.posY: float = self.y()
             self.state = "loop"
             self.last_physics_time = time.perf_counter()
-            QTimer.singleShot(int(1000 / refresh_rate), self.update_physics)
+            self.physics_timer.start(int(1000 / refresh_rate))
         else:
             QTimer.singleShot(
                 int(1000 / refresh_rate),
@@ -446,9 +458,10 @@ class Window(AcrylicWindow):
     def screen_changed(self, screen: QScreen):
         global refresh_rate
         refresh_rate = screen.refreshRate()
+        self.physics_timer.setInterval(int(1000 / refresh_rate))
         self.geo = screen.availableGeometry()
 
-    def check_window_collision(self):
+    def check_window_collision(self) -> bool:
         if not self.mouseDown:
             furthestLeft = self.geo.left()
             furthestUp = self.geo.top()
@@ -498,6 +511,8 @@ class Window(AcrylicWindow):
 
             self.posX = posX
             self.posY = posY
+            return posY == height
+        return False
 
     def record_mouse_sample(self):
         cursorPos = QCursor.pos()
@@ -533,18 +548,27 @@ class Window(AcrylicWindow):
                 self.posX += self.velX * delta_time * 60  # normalize to 60fps
                 self.posY += self.velY * delta_time * 60  # because im lazy
 
+        is_grounded = False
+
         if self.state == "loop":
             if not self.mouseDown:
                 if abs(self.velX) < 0.025:  # stop tiny velocities
                     self.velX = 0
-                self.check_window_collision()
+                is_grounded = self.check_window_collision()
                 self.wasMouseDown = False
         if not (
             self.x() == int(self.posX) and self.y() == int(self.posY)
         ):  # optimization to prevent redrawing EVERY SINGLE FRAME even if it hasn't moved
             self.move(int(self.posX), int(self.posY))
 
-        QTimer.singleShot(int(1000 / refresh_rate), self.update_physics)
+        if (
+            self.velX == 0
+            and self.velY == 0
+            and self.mouseDown == False
+            and self.state == "loop"
+            and (is_grounded or GRAVITY == 0)
+        ):
+            self.physics_timer.stop()  # If truly and utterly idle, stop the physics
 
 
 if __name__ == "__main__":
