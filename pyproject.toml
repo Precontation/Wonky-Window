@@ -1,0 +1,15 @@
+[project]
+name = "wonky-window"
+version = "1.5.0"
+description = "An open-source, cross-platform fidget for your computer."
+readme = "README.md"
+requires-python = ">=3.15"
+dependencies = [
+    "pyside6>=6.12.1",
+    "pysidesix-frameless-window>=0.8.2",
+]
+
+[dependency-groups]
+dev = [
+    "pyinstaller>=6.22.3",
+]
