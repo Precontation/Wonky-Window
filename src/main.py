@@ -358,7 +358,7 @@ class Window(AcrylicWindow):
             self.setFixedSize(int(100 + i * 100), (int(100 + i * 100)))
 
             current_time = time.perf_counter()
-            delta_time = min(current_time - self.last_animation_time, 0.05)
+            delta_time = current_time - self.last_animation_time
             self.last_animation_time = current_time
 
             QTimer.singleShot(
@@ -379,7 +379,7 @@ class Window(AcrylicWindow):
             self.setFixedSize(int(500 - i * 100), (int(500 - i * 100)))
 
             current_time = time.perf_counter()
-            delta_time = min(current_time - self.last_animation_time, 0.05)
+            delta_time = current_time - self.last_animation_time
             self.last_animation_time = current_time
 
             QTimer.singleShot(
@@ -426,7 +426,7 @@ class Window(AcrylicWindow):
         self.setFixedSize(int(i * 100), int(i * 100))
 
         current_time = time.perf_counter()
-        delta_time = min(current_time - self.last_animation_time, 0.05)
+        delta_time = current_time - self.last_animation_time
         self.last_animation_time = current_time
 
         if i >= 1:
