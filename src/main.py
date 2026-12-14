@@ -6,19 +6,19 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QComboBox,
     QLabel,
-    QFrame,
 )
 from PySide6.QtGui import QCursor, QEnterEvent, QScreen, QWheelEvent
 from PySide6.QtCore import QTimer, QEvent, Qt
 from qframelesswindow import AcrylicWindow
 import time
 import os
+from collections import deque
 
 if sys.platform == "linux":
     os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
 BOUNCE_FACTOR: float = 0.8
-GRAVITY: float = 4.15
+GRAVITY: float = 10
 FRICTION: float = 0.3
 THROW_POWER: float = 0.5
 POP_FACTOR: float = 2
@@ -57,9 +57,9 @@ class Window(AcrylicWindow):
 
         self.screen_offsetX = 0
         self.screen_offsetY = 0
-        self.previousFramesX = [0, 0, 0, 0, 0, 0]
-        self.previousFramesY = [0, 0, 0, 0, 0, 0]
-        self.previousTimestamps = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        self.mouseSamples: deque[tuple[int, int, float]] = (
+            deque()
+        )  # time-limited deque of pos x, pos y, and timestamp
         self.mouseDown: bool = False
 
         self.screen_width: int = self.screen().availableSize().width()
@@ -91,6 +91,8 @@ class Window(AcrylicWindow):
         self.create_layout()
 
         self.setAcrylicEffectEnabled(False, 0.8)
+
+        self.last_animation_time = time.perf_counter()
 
         # start the spawning anim!
         self.spawn_animation()
@@ -159,9 +161,8 @@ class Window(AcrylicWindow):
         self.mouseOffsetX = self.posX - cursorPos.x()
         self.mouseOffsetY = self.posY - cursorPos.y()
 
-        self.previousFramesX = [0, 0, 0, 0, 0, 0]
-        self.previousFramesY = [0, 0, 0, 0, 0, 0]
-        self.previousTimestamps = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        self.mouseSamples.clear()
+        self.record_mouse_sample()
 
         self.mouseDown = True
 
@@ -169,41 +170,24 @@ class Window(AcrylicWindow):
         self.releaseMouse()
 
         if self.mouseDown:
-            distancesX = []
-            distancesY = []
-
-            i = 0
-            for frame in self.previousFramesX:
-                if i == 0:
-                    i += 1
-                    continue
-
-                try:
-                    distancesX.append(
-                        (self.previousFramesX[i] - self.previousFramesX[i - 1])
-                        / (self.previousTimestamps[i] - self.previousTimestamps[i - 1])
-                    )
-                except Exception:
-                    distancesX.append(0)
-                i += 1
-            i = 0
-            for _ in self.previousFramesY:
-                if i == 0:
-                    i += 1
-                    continue
-                try:
-                    distancesY.append(
-                        (self.previousFramesY[i] - self.previousFramesY[i - 1])
-                        / (self.previousTimestamps[i] - self.previousTimestamps[i - 1])
-                    )
-                except Exception:
-                    distancesY.append(0)
-                i += 1
-
-            self.velX = sum(distancesX) / len(distancesX) * THROW_POWER / 100
-            self.velY = sum(distancesY) / len(distancesY) * THROW_POWER / 100
-
             self.mouseDown = False
+            self.velX = 0
+            self.velY = 0
+
+            self.record_mouse_sample()
+
+            if len(self.mouseSamples) < 2:  # you need at least 2 samples
+                return
+
+            oldest = self.mouseSamples[0]
+            newest = self.mouseSamples[-1]
+            elapsed_time = newest[2] - oldest[2]
+
+            if elapsed_time <= 0:  # make sure elapsed time is positive
+                return
+
+            self.velX = (newest[0] - oldest[0]) / elapsed_time * THROW_POWER / 100
+            self.velY = (newest[1] - oldest[1]) / elapsed_time * THROW_POWER / 100
 
     def on_gravity_change(self, value):
         global GRAVITY
@@ -418,12 +402,14 @@ class Window(AcrylicWindow):
             center_x = (self.posX + self.width() // 2) - 100
             center_y = (self.posY + self.height() // 2) - 100
             self.show_sliders()
+            self.last_animation_time = time.perf_counter()
             self.animate_settings_open(center_x=center_x, center_y=center_y)
 
         elif self.state == "settings":
             self.state = "closing settings"
             center_x = self.posX + self.width() // 2
             center_y = self.posY + self.height() // 2
+            self.last_animation_time = time.perf_counter()
             self.animate_settings_close(center_x=center_x, center_y=center_y)
 
     def spawn_animation(self, i: float = 0.01):
@@ -449,6 +435,7 @@ class Window(AcrylicWindow):
             self.posX: float = self.x()
             self.posY: float = self.y()
             self.state = "loop"
+            self.last_physics_time = time.perf_counter()
             QTimer.singleShot(int(1000 / refresh_rate), self.update_physics)
         else:
             QTimer.singleShot(
@@ -512,6 +499,13 @@ class Window(AcrylicWindow):
             self.posX = posX
             self.posY = posY
 
+    def record_mouse_sample(self):
+        cursorPos = QCursor.pos()
+        self.mouseSamples.append((cursorPos.x(), cursorPos.y(), time.perf_counter()))
+
+        while self.mouseSamples[-1][2] - self.mouseSamples[0][2] > 0.08:
+            self.mouseSamples.popleft()
+
     def update_physics(self):
         if self.state == "closing":
             QApplication.quit()
@@ -531,12 +525,7 @@ class Window(AcrylicWindow):
             self.posX = cursorX + self.mouseOffsetX
             self.posY = cursorY + self.mouseOffsetY
 
-            self.previousFramesX.append(cursorX)
-            self.previousFramesY.append(cursorY)
-            self.previousTimestamps.append(time.perf_counter())
-            self.previousFramesX.pop(0)
-            self.previousFramesY.pop(0)
-            self.previousTimestamps.pop(0)
+            self.record_mouse_sample()
         else:
             if self.state == "loop":
                 self.velY += GRAVITY * delta_time
@@ -555,16 +544,7 @@ class Window(AcrylicWindow):
         ):  # optimization to prevent redrawing EVERY SINGLE FRAME even if it hasn't moved
             self.move(int(self.posX), int(self.posY))
 
-        if (
-            not (self.velX == 0 and self.velY == 0)
-            or self.mouseDown
-            or self.state != "loop"
-        ):
-            QTimer.singleShot(int(1000 / refresh_rate), self.update_physics)
-        else:
-            QTimer.singleShot(
-                int(10000 / refresh_rate), self.update_physics
-            )  # check slower if idle
+        QTimer.singleShot(int(1000 / refresh_rate), self.update_physics)
 
 
 if __name__ == "__main__":
