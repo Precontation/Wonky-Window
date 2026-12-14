@@ -1,18 +1,19 @@
 import sys
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QComboBox,
+    QVBoxLayout,
     QWidget,
     QSlider,
-    QVBoxLayout,
-    QComboBox,
-    QLabel,
 )
 from PySide6.QtGui import QCursor, QEnterEvent, QScreen, QWheelEvent
-from PySide6.QtCore import QTimer, QEvent, Qt
+from PySide6.QtCore import QPoint, QTimer, QEvent, Qt
 from qframelesswindow import AcrylicWindow
 import time
 import os
 from collections import deque
+from settings import SettingsPanel
 
 if sys.platform == "linux":
     os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
@@ -22,6 +23,8 @@ GRAVITY: float = 10
 FRICTION: float = 0.5
 THROW_POWER: float = 0.5
 POP_FACTOR: float = 2
+BLURRED: bool = False
+WINDOW_SHADOW: bool = True
 
 refresh_rate = 60
 isBlurred = True
@@ -65,8 +68,6 @@ class Window(AcrylicWindow):
         self.screen_width: int = self.screen().availableSize().width()
         self.screen_height: int = self.screen().availableSize().height()
 
-        self.mouseOverSlider = False
-
         self.physics_timer = QTimer()
         self.physics_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.physics_timer.timeout.connect(self.update_physics)
@@ -85,6 +86,7 @@ class Window(AcrylicWindow):
         self.wasMouseDown = False
 
         window = self.windowHandle()
+        window.setObjectName("mainWindow")
         if window is not None:
             window.screenChanged.connect(self.screen_changed)
 
@@ -92,7 +94,10 @@ class Window(AcrylicWindow):
 
         self.state = "spawn_animation"
 
-        self.create_layout()
+        self.settings = self.create_settings()
+        self.main_layout = QVBoxLayout()
+        self.setLayout(self.main_layout)
+        self.main_layout.addWidget(self.settings)
 
         self.setAcrylicEffectEnabled(False, 0.8)
 
@@ -101,17 +106,14 @@ class Window(AcrylicWindow):
         # start the spawning anim!
         self.spawn_animation()
 
-    def setAcrylicEffectEnabled(self, enable: bool, opacity=1.0):
+    def setAcrylicEffectEnabled(self, enable: bool, opacity: float):
         """set acrylic effect enabled"""
-        self.setStyleSheet(f"background:{'transparent' if enable else "#1e1f1f"}")
         self.setWindowOpacity(opacity)
 
         if enable:
             self.windowEffect.setAcrylicEffect(self.winId(), "7D7D7D")
-            # self.windowEffect.removeShadowEffect(self.winId())
         else:
             self.windowEffect.setAcrylicEffect(self.winId(), "7D7D7D")
-            # self.windowEffect.removeShadowEffect(self.winId())
             self.windowEffect.removeBackgroundEffect(self.winId())
 
     def hide_from_alt_tab(self):
@@ -142,15 +144,20 @@ class Window(AcrylicWindow):
             self.on_settings()
             event.accept()
 
+    def mouseOverSettings(self, pos: QPoint) -> bool:
+        widget = QApplication.widgetAt(pos)
+        return isinstance(widget, (QSlider, QComboBox, QCheckBox))
+
     def eventFilter(self, obj, event: QEvent):
+        pos = QCursor.pos()
         if (
             event.type() == QEvent.Type.MouseButtonPress
             or event.type() == QEvent.Type.MouseButtonDblClick
         ):
-            if not self.mouseOverSlider:
+            if not self.mouseOverSettings(pos):
                 self.onMouseDown(event)
         elif event.type() == QEvent.Type.MouseButtonRelease:
-            if not self.mouseOverSlider:
+            if not self.mouseOverSettings(pos):
                 self.onMouseUp(event)
         if event.type() == QEvent.Type.Close:
             self.state = "closing"
@@ -226,137 +233,63 @@ class Window(AcrylicWindow):
             POP_FACTOR = 0
         POP_FACTOR = value / 100
 
-    def on_blur_changed(self, value):
-        if value == 0:
-            self.setAcrylicEffectEnabled(False, 0.8)
-        elif value == 1:
-            self.setAcrylicEffectEnabled(True)
+    def on_blur_changed(self, value: bool):
+        global BLURRED
+        BLURRED = value
+
+        if value:
+            self.setAutoFillBackground(False)
+            self.setAcrylicEffectEnabled(True, 1)
         else:
-            self.setAcrylicEffectEnabled(False, 1)
+            self.setAutoFillBackground(False)
+            self.setAcrylicEffectEnabled(False, 0.8)
 
-        # 0 = default
-        # 1 = blurred
-        # 2 = solid
+    def on_shadow_changed(self, value: bool):
+        global WINDOW_SHADOW
+        WINDOW_SHADOW = value
+        if value:
+            self.windowEffect.addShadowEffect(self.winId())
+        else:
+            self.windowEffect.removeShadowEffect(self.winId())
 
-    class BetterSlider(QSlider):
-        """A slider without scroll input.
+    def create_settings(self) -> SettingsPanel:
+        settings = SettingsPanel(self.window())
 
-        Args:
-            QSlider (_type_): _description_
-        """
+        settings.create_slider(
+            "Gravity", 0, 3000, GRAVITY, "The downwards pull the window will feel"
+        ).valueChanged.connect(self.on_gravity_change)
 
-        def wheelEvent(self, event: QWheelEvent):
-            event.ignore()
+        settings.create_slider(
+            "Bounciness",
+            0,
+            100,
+            BOUNCE_FACTOR,
+            "Force retained when bouncing",
+        ).valueChanged.connect(self.on_bounciness_change)
 
-        def enterEvent(self, event: QEnterEvent) -> None:
-            self.parent().mouseOverSlider = True  # type: ignore
-            event.accept()
+        settings.create_slider("Friction", 0, 200, FRICTION, "Horizontal drag")
 
-        def leaveEvent(self, event: QEvent) -> None:
-            self.parent().mouseOverSlider = False  # type: ignore
-            event.accept()
+        settings.create_slider(
+            "Throw Power",
+            0,
+            200,
+            THROW_POWER,
+            "The force applied to the window when tossed",
+        ).valueChanged.connect(self.on_throw_factor_change)
 
-    def create_layout(self):
-        self.new_layout = QVBoxLayout()
+        settings.create_check_box(
+            "Blurred (WARNING: Higher resource usage)",
+            BLURRED,
+            "Give the window a blur at the cost of higher resource usage",
+        ).toggled.connect(self.on_blur_changed)
 
-        self.gravity_layout = QVBoxLayout()
-        self.gravity_layout.setContentsMargins(0, 0, 0, 30)
-        self.gravity = self.BetterSlider(Qt.Orientation.Horizontal)
-        self.gravity.setMinimum(0)
-        self.gravity.setMaximum(3000)
-        self.gravity.setValue(int(GRAVITY * 100))
-        self.gravity.valueChanged.connect(self.on_gravity_change)
-        self.gravity_layout.addWidget(self.gravity)
+        settings.create_check_box(
+            "Window Shadow",
+            WINDOW_SHADOW,
+            "Platform-dependent shadow around the window to help distinguish from the windows behind",
+        ).toggled.connect(self.on_shadow_changed)
 
-        self.gravity_label = QLabel("Gravity")
-
-        self.gravity_layout.addWidget(self.gravity_label)
-
-        self.new_layout.addLayout(self.gravity_layout)
-
-        self.bounciness_layout = QVBoxLayout()
-        self.bounciness_layout.setContentsMargins(0, 0, 0, 30)
-        self.bounciness = self.BetterSlider(Qt.Orientation.Horizontal)
-        self.bounciness.setMinimum(0)
-        self.bounciness.setMaximum(100)
-        self.bounciness.setValue(int(BOUNCE_FACTOR * 100))
-        self.bounciness.valueChanged.connect(self.on_bounciness_change)
-        self.bounciness_layout.addWidget(self.bounciness)
-
-        self.bounciness_label = QLabel("Bounciness")
-        self.bounciness_layout.addWidget(self.bounciness_label)
-
-        self.new_layout.addLayout(self.bounciness_layout)
-
-        self.friction_layout = QVBoxLayout()
-        self.friction_layout.setContentsMargins(0, 0, 0, 30)
-        self.friction = self.BetterSlider(Qt.Orientation.Horizontal)
-        self.friction.setMinimum(0)
-        self.friction.setMaximum(200)
-        self.friction.setValue(int(FRICTION * 100))
-        self.friction.valueChanged.connect(self.on_friction_change)
-        self.friction_layout.addWidget(self.friction)
-
-        self.friction_label = QLabel("Friction")
-        self.friction_layout.addWidget(self.friction_label)
-
-        self.new_layout.addLayout(self.friction_layout)
-
-        self.throw_layout = QVBoxLayout()
-        self.throw_layout.setContentsMargins(0, 0, 0, 30)
-        self.throw = self.BetterSlider(Qt.Orientation.Horizontal)
-        self.throw.setMinimum(0)
-        self.throw.setMaximum(300)
-        self.throw.setValue(int(THROW_POWER * 100))
-        self.throw.valueChanged.connect(self.on_throw_factor_change)
-        self.throw_layout.addWidget(self.throw)
-
-        self.throw_label = QLabel("Throw power")
-        self.throw_layout.addWidget(self.throw_label)
-
-        self.new_layout.addLayout(self.throw_layout)
-
-        self.blur_layout = QVBoxLayout()
-        self.blur_layout.setContentsMargins(0, 0, 0, 30)
-        self.blur = QComboBox()
-        self.blur.addItem("Unblurred (Default)")
-        self.blur.addItem("Blurred (WARNING: Can be laggy)")
-        self.blur.addItem("Solid")
-
-        self.blur.currentIndexChanged.connect(self.on_blur_changed)
-        self.blur_layout.addWidget(self.blur)
-
-        self.blur_label = QLabel("Blur type")
-        self.blur_layout.addWidget(self.blur_label)
-
-        self.new_layout.addLayout(self.blur_layout)
-
-        self.new_layout.setSpacing(10)
-        self.setLayout(self.new_layout)
-
-    def show_sliders(self):
-        self.gravity.show()
-        self.gravity_label.show()
-        self.bounciness.show()
-        self.bounciness_label.show()
-        self.friction.show()
-        self.friction_label.show()
-        self.throw.show()
-        self.throw_label.show()
-        self.blur.show()
-        self.blur_label.show()
-
-    def hide_sliders(self):
-        self.gravity.hide()
-        self.gravity_label.hide()
-        self.bounciness.hide()
-        self.bounciness_label.hide()
-        self.friction.hide()
-        self.friction_label.hide()
-        self.throw.hide()
-        self.throw_label.hide()
-        self.blur.hide()
-        self.blur_label.hide()
+        return settings
 
     def animate_settings_open(self, center_x, center_y, i: float = 0):
         if i <= 4:
@@ -376,11 +309,11 @@ class Window(AcrylicWindow):
             )
         else:
             self.setFixedSize(500, 500)
+            self.update()
             self.state = "settings"
 
     def animate_settings_close(self, center_x, center_y, i: float = 0):
         if i < 4:
-            self.mouseOverSlider = False
             self.posX = center_x - (int(500 - i * 100)) / 2
             self.posY = center_y - (int(500 - i * 100) / 2)
             self.setFixedSize(int(500 - i * 100), (int(500 - i * 100)))
@@ -396,7 +329,7 @@ class Window(AcrylicWindow):
                 ),
             )
         else:
-            self.hide_sliders()
+            self.settings.show()
             self.setFixedSize(100, 100)
             self.state = "loop"
 
@@ -413,7 +346,7 @@ class Window(AcrylicWindow):
             self.state = "opening settings"
             center_x = (self.posX + self.width() // 2) - 100
             center_y = (self.posY + self.height() // 2) - 100
-            self.show_sliders()
+            self.settings.show()
             self.last_animation_time = time.perf_counter()
             self.animate_settings_open(center_x=center_x, center_y=center_y)
 
