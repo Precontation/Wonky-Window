@@ -1,6 +1,6 @@
 [project]
 name = "wonky-window"
-version = "1.5.0"
+version = "1.5.1"
 description = "An open-source, cross-platform fidget for your computer."
 readme = "README.md"
 requires-python = ">=3.15"
