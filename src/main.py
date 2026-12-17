@@ -32,8 +32,7 @@ class WindowState(Enum):
     LOOP = auto()
     SETTINGS = auto()
     SPAWN_ANIMATION = auto()
-    OPENING_SETTINGS = auto()
-    CLOSING_SETTINGS = auto()
+    SETTINGS_ANIMATION = auto()
     CLOSING = auto()
 
 
@@ -166,6 +165,12 @@ class Window(AcrylicWindow):
         if not self.can_interact():
             return  # If resizing or something dont allow dragging; it breaks
 
+        if not self.physics_timer.isActive():
+            # Reset position if restarting physics for if the user dragged
+            # Using something like AltDrag, Linux shenanegains, etc
+            self.physics.pos_x = self.x()
+            self.physics.pos_y = self.y()
+
         self.grabMouse()
         self.physics.reset_velocity()
 
@@ -289,6 +294,20 @@ class Window(AcrylicWindow):
 
         return settings
 
+    def prepare_for_settings(self, subtraction: float) -> tuple[float, float]:
+        self.state = WindowState.SETTINGS_ANIMATION
+        # Reset positions for if the user moved the window
+        # In a way other than dragging
+        self.physics.pos_x = self.x()
+        self.physics.pos_y = self.y()
+
+        center_x = (self.physics.pos_x + self.width() // 2) - subtraction
+        center_y = (self.physics.pos_y + self.height() // 2) - subtraction
+        self.settings.show()
+        self.last_animation_time = time.perf_counter()
+
+        return (center_x, center_y)
+
     def on_settings(self):
         if not self.can_interact():
             return
@@ -300,18 +319,11 @@ class Window(AcrylicWindow):
             self.physics_timer.start()
 
         if self.state == WindowState.LOOP:
-            self.state = WindowState.OPENING_SETTINGS
-            center_x = (self.physics.pos_x + self.width() // 2) - 100
-            center_y = (self.physics.pos_y + self.height() // 2) - 100
-            self.settings.show()
-            self.last_animation_time = time.perf_counter()
+            center_x, center_y = self.prepare_for_settings(100)
             self.animate_settings_open(center_x=center_x, center_y=center_y)
 
         elif self.state == WindowState.SETTINGS:
-            self.state = WindowState.CLOSING_SETTINGS
-            center_x = self.physics.pos_x + self.width() // 2
-            center_y = self.physics.pos_y + self.height() // 2
-            self.last_animation_time = time.perf_counter()
+            center_x, center_y = self.prepare_for_settings(0)
             self.animate_settings_close(center_x=center_x, center_y=center_y)
 
     # endregion
