@@ -168,8 +168,7 @@ class Window(AcrylicWindow):
         if not self.physics_timer.isActive():
             # Reset position if restarting physics for if the user dragged
             # Using something like AltDrag, Linux shenanegains, etc
-            self.physics.pos_x = self.x()
-            self.physics.pos_y = self.y()
+            self.sync_physics_position()
 
         self.grabMouse()
         self.physics.reset_velocity()
@@ -294,12 +293,12 @@ class Window(AcrylicWindow):
 
         return settings
 
-    def prepare_for_settings(self, subtraction: float) -> tuple[float, float]:
-        self.state = WindowState.SETTINGS_ANIMATION
-        # Reset positions for if the user moved the window
-        # In a way other than dragging
+    def sync_physics_position(self):
         self.physics.pos_x = self.x()
         self.physics.pos_y = self.y()
+
+    def prepare_for_settings(self, subtraction: float) -> tuple[float, float]:
+        self.state = WindowState.SETTINGS_ANIMATION
 
         center_x = (self.physics.pos_x + self.width() // 2) - subtraction
         center_y = (self.physics.pos_y + self.height() // 2) - subtraction
@@ -391,8 +390,7 @@ class Window(AcrylicWindow):
         if i >= 1:
             i = 1
             self.setFixedSize(100, 100)
-            self.physics.pos_x = self.x()
-            self.physics.pos_y = self.y()
+            self.sync_physics_position()
             self.state = WindowState.LOOP
             self.last_physics_time = time.perf_counter()
             self.physics_timer.start(int(1000 / self.refresh_rate))
